@@ -6,6 +6,7 @@
 
 import { vocabData } from './state.js';
 import { handleVocabWordClick } from './vocabular.js';
+import { escapeHTML } from './utils.js';
 
 /**
  * Wrap vocabulary words in transcript text with tooltip spans.
@@ -13,7 +14,7 @@ import { handleVocabWordClick } from './vocabular.js';
  * @returns {string} HTML with vocabulary words wrapped
  */
 export function wrapVocabWords(text) {
-	if (!vocabData || Object.keys(vocabData).length === 0) return text;
+	if (!vocabData || Object.keys(vocabData).length === 0) return escapeHTML(text);
 
 	const matches = [];
 	const sorted = Object.keys(vocabData).sort((a, b) => b.length - a.length);
@@ -31,25 +32,24 @@ export function wrapVocabWords(text) {
 		}
 	}
 
-	matches.sort((a, b) => b.start - a.start);
+	matches.sort((a, b) => a.start - b.start);
 
-	let result = text;
+	// Escape the plain text between matches as well as the matches themselves:
+	// the line comes from a transcript file and is inserted with innerHTML.
+	let result = "";
+	let pos = 0;
 	for (const match of matches) {
 		const vocabEntry = vocabData[match.word];
 		// Handle both old format (string) and new format (object)
-		const translation = typeof vocabEntry === 'string' 
-			? vocabEntry 
+		const translation = typeof vocabEntry === 'string'
+			? vocabEntry
 			: (vocabEntry?.translation || match.word);
-		
-		let tooltipContent = translation.replace(/"/g, '&quot;');
-		
-		const before = result.slice(0, match.start);
-		const after = result.slice(match.end);
-		const wrapped = `<span class="vocab-word" data-en="${tooltipContent}" data-word="${match.word.replace(/"/g, '&quot;')}">${match.text}</span>`;
-		result = before + wrapped + after;
-	}
 
-	return result;
+		result += escapeHTML(text.slice(pos, match.start));
+		result += `<span class="vocab-word" data-en="${escapeHTML(translation)}" data-word="${escapeHTML(match.word)}">${escapeHTML(match.text)}</span>`;
+		pos = match.end;
+	}
+	return result + escapeHTML(text.slice(pos));
 }
 
 /**

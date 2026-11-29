@@ -15,16 +15,37 @@ export function setStatus(msg) {
 }
 
 /**
+ * Escape text for use inside HTML, element content or a quoted attribute.
+ *
+ * Transcript lines, titles and vocab entries come from user files and
+ * downloaded subtitles; inserting them raw means a stray `<` or `"` breaks
+ * the markup and a crafted line can run script.
+ *
+ * @param {unknown} value
+ * @returns {string}
+ */
+export function escapeHTML(value) {
+	return String(value ?? "")
+		.replace(/&/g, "&amp;")
+		.replace(/</g, "&lt;")
+		.replace(/>/g, "&gt;")
+		.replace(/"/g, "&quot;")
+		.replace(/'/g, "&#39;");
+}
+
+/**
  * Format seconds into MM:SS[.mmm] or H:MM:SS[.mmm] format.
  * Preserves milliseconds when present in the input.
  * @param {number} seconds - Time in seconds (may include fractional milliseconds)
  * @returns {string} Formatted time string
  */
 export function formatTime(seconds) {
-	const hours = Math.floor(seconds / 3600);
-	const mins = Math.floor((seconds % 3600) / 60);
-	const secs = Math.floor(seconds % 60);
-	const ms = Math.round((seconds % 1) * 1000);
+	// Work in whole milliseconds so 59.9996 rounds up to 1:00, not 0:59.1000.
+	const totalMs = Math.round(seconds * 1000);
+	const hours = Math.floor(totalMs / 3600000);
+	const mins = Math.floor((totalMs % 3600000) / 60000);
+	const secs = Math.floor((totalMs % 60000) / 1000);
+	const ms = totalMs % 1000;
 	
 	if (hours > 0) {
 		if (ms > 0) {

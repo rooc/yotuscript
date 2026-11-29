@@ -10,7 +10,7 @@ Before touching any transcript, vocab, grammar or summary file, run the
 `translation-startup` skill (`.claude/skills/translation-startup/SKILL.md`):
 
 1. Read `src/config.js` to resolve the real data paths — they come from the
-   `YOTUSCRIPT_DATA` env var and default to `~/Sync/Data/yotuscript`, **not** the
+   `YOTUSCRIPT_DATA` env var and default to `~/Work/yotuscript/.data`, **not** the
    repo folder. Never hardcode `transcripts/`, `vocab/`, `grammar/`, `summary/`.
 2. Read `data/a1-a2.json` (first 50 lines) — the basic-word exclusion list.
 3. List the transcript directory to see what is available.
@@ -52,7 +52,7 @@ Or manually:
 
 **CRITICAL:** Before starting any translation, the input file MUST pass ALL validation checks below. If any check fails, stop and report the issue.
 
-**IMPORTANT:** Always read `src/config.js` first to get the correct paths. The transcript directory may be in `~/Sync/Data/yotuscript/transcripts/` or another location set via `YOTUSCRIPT_DATA` env var.
+**IMPORTANT:** Always read `src/config.js` first to get the correct paths. The transcript directory may be in `~/Work/yotuscript/.data/transcripts/` or another location set via `YOTUSCRIPT_DATA` env var.
 
 ### ✅ Validation Checklist (MUST PASS ALL):
 
@@ -687,7 +687,7 @@ For each transcript, create **four** files:
 3. **Grammar file** in grammar folder (path from `src/config.js`)
 4. **Summary file** in summary folder (path from `src/config.js`)
 
-**IMPORTANT:** Always read `src/config.js` to get actual paths. The user may have set `YOTUSCRIPT_DATA` env var to a custom location like `~/Sync/Data/yotuscript/`.
+**IMPORTANT:** Always read `src/config.js` to get actual paths. The user may have set `YOTUSCRIPT_DATA` env var to a custom location such as `~/Sync/Data/yotuscript/`.
 
 ### Naming Convention
 
@@ -699,7 +699,7 @@ grammar/087XVp3JIpk_grammar.json   ← Grammar sentences (you create this)
 summary/087XVp3JIpk_summary.json   ← Video summary (you create this)
 ```
 
-**Note:** The paths above are relative to the data root directory specified in `src/config.js` (defaults to `~/Sync/Data/yotuscript/` or value of `YOTUSCRIPT_DATA` env var).
+**Note:** The paths above are relative to the data root directory specified in `src/config.js` (defaults to `~/Work/yotuscript/.data/` or value of `YOTUSCRIPT_DATA` env var).
 
 ---
 

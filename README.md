@@ -11,6 +11,11 @@ only Node built-ins, so there is no `npm install` step.
 
 `yt-dlp` and Firefox are needed only for downloading transcripts from YouTube.
 
+Run the tests with `node --test` (they use a temporary data folder, never your own).
+
+The server listens on `127.0.0.1` only: its API reads and overwrites your data
+files without authentication, so it is deliberately not reachable from the network.
+
 ## Quick Start
 
 ### For New Users (with demo data)

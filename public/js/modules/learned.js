@@ -18,7 +18,7 @@ import {
 	setCurrentVideoId,
 	setCurrentTime,
 } from './state.js';
-import { setStatus } from './utils.js';
+import { setStatus, escapeHTML } from './utils.js';
 import { 
 	saveLearnedVideos as saveLearnedAPI, 
 	resetVideoProgress,
@@ -254,7 +254,7 @@ export function renderTranscriptLists(loadByVideoId) {
 			.map((t) => {
 				const shortTitle = t.title || t.videoId;
 				const fullTitle = t.fullTitle || shortTitle;
-				return `<span class="transcript-tag" id="tag-${t.videoId}" draggable="true" data-videoid="${t.videoId}" title="${fullTitle}">${shortTitle}<span class="material-icons icon-sm copy-id" data-videoid="${t.videoId}" title="Copy ID">content_copy</span></span>`;
+				return `<span class="transcript-tag" id="tag-${escapeHTML(t.videoId)}" draggable="true" data-videoid="${escapeHTML(t.videoId)}" title="${escapeHTML(fullTitle)}">${escapeHTML(shortTitle)}<span class="material-icons icon-sm copy-id" data-videoid="${escapeHTML(t.videoId)}" title="Copy ID">content_copy</span></span>`;
 			})
 			.join("");
 		
@@ -268,7 +268,7 @@ export function renderTranscriptLists(loadByVideoId) {
 		
 		// Add copy icon click handlers
 		unlearned.forEach(t => {
-			const copyBtn = tagsContainer.querySelector(`#tag-${t.videoId} .copy-id`);
+			const copyBtn = tagsContainer.querySelector(`#tag-${CSS.escape(t.videoId)} .copy-id`);
 			if (copyBtn) {
 				copyBtn.addEventListener('click', (e) => {
 					e.stopPropagation();
@@ -285,7 +285,7 @@ export function renderTranscriptLists(loadByVideoId) {
 			.map((t) => {
 				const shortTitle = t.title || t.videoId;
 				const fullTitle = t.fullTitle || shortTitle;
-				return `<span class="transcript-tag learned" id="tag-${t.videoId}" draggable="true" data-videoid="${t.videoId}" title="${fullTitle}">${shortTitle}<span class="material-icons icon-sm copy-id" data-videoid="${t.videoId}" title="Copy ID">content_copy</span></span>`;
+				return `<span class="transcript-tag learned" id="tag-${escapeHTML(t.videoId)}" draggable="true" data-videoid="${escapeHTML(t.videoId)}" title="${escapeHTML(fullTitle)}">${escapeHTML(shortTitle)}<span class="material-icons icon-sm copy-id" data-videoid="${escapeHTML(t.videoId)}" title="Copy ID">content_copy</span></span>`;
 			})
 			.join("");
 
@@ -299,7 +299,7 @@ export function renderTranscriptLists(loadByVideoId) {
 
 		// Add copy icon click handlers
 		learned.forEach(t => {
-			const copyBtn = learnedContainer.querySelector(`#tag-${t.videoId} .copy-id`);
+			const copyBtn = learnedContainer.querySelector(`#tag-${CSS.escape(t.videoId)} .copy-id`);
 			if (copyBtn) {
 				copyBtn.addEventListener('click', (e) => {
 					e.stopPropagation();

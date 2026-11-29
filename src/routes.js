@@ -1,578 +1,286 @@
 /**
  * HTTP route handlers.
  *
- * Every exported function receives the parsed `URL` object and/or the raw
- * `http.IncomingMessage` / `http.ServerResponse` and writes the response
- * directly.  Static assets are served from the `public/` folder.
+ * Per-video endpoints read the transcript, vocab, grammar and summary files;
+ * the user-state endpoints persist small JSON documents in DATA_DIR.
+ * Everything else is served as a static file from `public/`.
  */
-const https = require('https');
 const fs = require('fs');
 const path = require('path');
-const { PORT, ROOT_DIR, TRANSCRIPTS_DIR, VOCAB_DIR, DATA_DIR, STATS_PATH, VOCAB_MASTERY_COUNT } = require('./config');
-const { parseTranscriptFile, getVideoIdFromFile, convertToXML } = require('./store');
-const { getTranscriptForVideo, readVocab, readGrammar, readSummary } = require('./store');
+const { ROOT_DIR, DATA_DIR, STATS_PATH, VOCAB_MASTERY_COUNT, TRANSCRIPTS_DIR } = require('./config');
+const {
+    parseTranscriptFile, getVideoIdFromFile, convertToXML, listTranscriptFiles, readJSONFile,
+    getTranscriptForVideo, readVocab, readGrammar, readSummary,
+} = require('./store');
 
 const PUBLIC_DIR = path.join(ROOT_DIR, 'public');
-const LEARNED_PATH = path.join(DATA_DIR, 'learned.json');
-const PROGRESS_PATH = path.join(DATA_DIR, 'progress.json');
-const VOCABULAR_PATH = path.join(DATA_DIR, 'vocabular.json');
+const MAX_BODY_BYTES = 5 * 1024 * 1024;
+
+const CONTENT_TYPES = {
+    '.html': 'text/html; charset=utf-8',
+    '.js': 'application/javascript; charset=utf-8',
+    '.css': 'text/css; charset=utf-8',
+    '.json': 'application/json; charset=utf-8',
+    '.svg': 'image/svg+xml',
+};
 
 /**
- * GET /api/translation?v=VIDEO_ID
- *
- * Returns the English translation as YouTube-flavoured XML, or 404.
- *
- * @param {URL} url
- * @param {import('http').ServerResponse} res
+ * Small JSON documents the frontend loads on start and saves back whole.
+ * GET returns the stored document (or `empty` if none); POST replaces it.
  */
-function handleTranslation(url, res) {
-    const videoId = url.searchParams.get('v');
-    if (!videoId) {
-        res.writeHead(400, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ error: 'Video ID required' }));
-        return;
-    }
+const STATE_FILES = {
+    '/api/learned': { file: path.join(DATA_DIR, 'learned.json'), empty: () => ({ learnedVideos: [], learnedPanelCollapsed: true }) },
+    '/api/progress': { file: path.join(DATA_DIR, 'progress.json'), empty: () => ({}) },
+    '/api/vocabular': { file: path.join(DATA_DIR, 'vocabular.json'), empty: () => ({ vocabularWords: [], vocabularPanelCollapsed: true }) },
+    '/api/stats': {
+        file: STATS_PATH,
+        empty: () => ({ totalLearned: 0, totalWatchTimeHours: 0 }),
+        // Only these two fields are exposed, whatever else the file holds.
+        view: s => ({ totalLearned: s.totalLearned || 0, totalWatchTimeHours: s.totalWatchTimeHours || 0 }),
+    },
+};
 
-    const translation = getTranscriptForVideo(videoId, 'translation');
-    if (translation) {
-        res.writeHead(200, { 'Content-Type': 'application/xml' });
-        res.end(convertToXML(translation));
-    } else {
-        res.writeHead(404, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ error: 'No translation available' }));
+/**
+ * Per-video JSON endpoints: `/api/vocab?v=ID` and friends.
+ * A missing or unreadable file answers with `empty`, so the panel just stays blank.
+ */
+const VIDEO_JSON = {
+    '/api/vocab': { read: readVocab, empty: () => ({}) },
+    '/api/grammar': { read: readGrammar, empty: () => [] },
+    '/api/summary': { read: readSummary, empty: () => ({}) },
+};
+
+class HttpError extends Error {
+    constructor(status, message) {
+        super(message);
+        this.status = status;
     }
 }
 
+function sendJSON(res, status, body) {
+    res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' });
+    res.end(JSON.stringify(body));
+}
+
+function sendXML(res, xml) {
+    res.writeHead(200, { 'Content-Type': 'application/xml; charset=utf-8' });
+    res.end(xml);
+}
+
 /**
- * GET /api/transcript?v=VIDEO_ID
+ * Read the `v` query parameter and make sure it is safe to put in a path.
  *
- * Looks for a local transcript first; if none exists, tries YouTube's
- * timedtext endpoint (English first, then any language).
+ * Real IDs are 11 characters of [A-Za-z0-9_-]; files without a source URL
+ * fall back to their filename, so dots are allowed too — but not a leading
+ * one, which is what `..` traversal needs.
  *
  * @param {URL} url
- * @param {import('http').ServerResponse} res
+ * @returns {string}
  */
-function handleTranscript(url, res) {
+function requireVideoId(url) {
     const videoId = url.searchParams.get('v');
-    if (!videoId) {
-        res.writeHead(400, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ error: 'Video ID required' }));
-        return;
-    }
+    if (!videoId) throw new HttpError(400, 'Video ID required');
+    if (!/^[\w-][\w.-]{0,99}$/.test(videoId)) throw new HttpError(400, 'Invalid video ID');
+    return videoId;
+}
 
-    // 1. Try local transcript
-    const localTranscript = getTranscriptForVideo(videoId);
-    if (localTranscript) {
-        res.writeHead(200, { 'Content-Type': 'application/xml' });
-        res.end(convertToXML(localTranscript));
-        return;
-    }
-
-    // 2. Fallback: fetch from YouTube timedtext API
-    const ytUrl = `https://www.youtube.com/api/timedtext?v=${videoId}&lang=en`;
-    https.get(ytUrl, (ytRes) => {
-        let data = '';
-        ytRes.on('data', chunk => data += chunk);
-        ytRes.on('end', () => {
-            if (ytRes.statusCode === 200 && data.length > 100 && data.includes('<text')) {
-                res.writeHead(200, { 'Content-Type': 'application/xml' });
-                res.end(data);
-            } else {
-                // 3. Second fallback: any language
-                const ytUrl2 = `https://www.youtube.com/api/timedtext?v=${videoId}`;
-                https.get(ytUrl2, (ytRes2) => {
-                    let data2 = '';
-                    ytRes2.on('data', chunk => data2 += chunk);
-                    ytRes2.on('end', () => {
-                        if (ytRes2.statusCode === 200 && data2.length > 100 && data2.includes('<text')) {
-                            res.writeHead(200, { 'Content-Type': 'application/xml' });
-                            res.end(data2);
-                        } else {
-                            res.writeHead(404, { 'Content-Type': 'application/json' });
-                            res.end(JSON.stringify({ error: 'No transcript available' }));
-                        }
-                    });
-                }).on('error', (e) => {
-                    res.writeHead(500, { 'Content-Type': 'application/json' });
-                    res.end(JSON.stringify({ error: e.message }));
-                });
+/**
+ * Collect a request body and parse it as JSON.
+ *
+ * @param {import('http').IncomingMessage} req
+ * @returns {Promise<any>}
+ */
+function readJSONBody(req) {
+    return new Promise((resolve, reject) => {
+        const chunks = [];
+        let size = 0;
+        req.on('data', chunk => {
+            size += chunk.length;
+            if (size > MAX_BODY_BYTES) {
+                reject(new HttpError(413, 'Request body too large'));
+                req.destroy();
+                return;
+            }
+            chunks.push(chunk);
+        });
+        req.on('end', () => {
+            try {
+                resolve(JSON.parse(Buffer.concat(chunks).toString('utf-8')));
+            } catch {
+                reject(new HttpError(400, 'Body is not valid JSON'));
             }
         });
-    }).on('error', (e) => {
-        res.writeHead(500, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ error: e.message }));
+        req.on('error', reject);
     });
 }
 
 /**
- * GET /api/vocab?v=VIDEO_ID
+ * Write JSON via a temp file and rename, so a crash mid-write (or a sync
+ * client reading at the wrong moment) never sees a half-written file.
  *
- * Returns the vocabulary map for a video as JSON.  Empty object if none.
- *
- * @param {URL} url
- * @param {import('http').ServerResponse} res
+ * @param {string} filePath
+ * @param {any} data
  */
-function handleVocab(url, res) {
-    const videoId = url.searchParams.get('v');
-    if (!videoId) {
-        res.writeHead(400, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ error: 'Video ID required' }));
-        return;
-    }
+function writeJSONAtomic(filePath, data) {
+    const tmp = `${filePath}.${process.pid}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(data, null, 2));
+    fs.renameSync(tmp, filePath);
+}
 
-    const vocab = readVocab(videoId);
-    if (vocab) {
-        res.writeHead(200, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify(vocab));
+/**
+ * GET/POST for one of the STATE_FILES documents.
+ */
+async function handleStateFile(spec, req, res) {
+    if (req.method === 'GET') {
+        const data = readJSONFile(spec.file, null) ?? spec.empty();
+        sendJSON(res, 200, spec.view ? spec.view(data) : data);
+    } else if (req.method === 'POST') {
+        const data = await readJSONBody(req);
+        if (data === null || typeof data !== 'object') throw new HttpError(400, 'Body must be a JSON object');
+        writeJSONAtomic(spec.file, data);
+        sendJSON(res, 200, { success: true });
     } else {
-        res.writeHead(200, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({}));
+        throw new HttpError(405, 'Method not allowed');
     }
 }
 
 /**
- * GET /api/grammar?v=VIDEO_ID
- *
- * Returns the grammar sentences array for a video as JSON.  Empty array if none.
- *
- * @param {URL} url
- * @param {import('http').ServerResponse} res
+ * GET /api/transcript?v=ID and /api/translation?v=ID — the local transcript as XML.
  */
-function handleGrammar(url, res) {
-    const videoId = url.searchParams.get('v');
-    if (!videoId) {
-        res.writeHead(400, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ error: 'Video ID required' }));
-        return;
-    }
-
-    const grammar = readGrammar(videoId);
-    if (grammar) {
-        res.writeHead(200, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify(grammar));
-    } else {
-        res.writeHead(200, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify([]));
-    }
+function handleTranscript(url, res, type) {
+    const lines = getTranscriptForVideo(requireVideoId(url), type);
+    if (!lines) throw new HttpError(404, `No ${type} available`);
+    sendXML(res, convertToXML(lines));
 }
 
 /**
- * GET /api/summary?v=VIDEO_ID
- *
- * Returns the summary JSON for a video.  Empty object if none.
- *
- * @param {URL} url
- * @param {import('http').ServerResponse} res
+ * Strip one pair of matching surrounding quotes, as YAML values may carry them.
  */
-function handleSummary(url, res) {
-    const videoId = url.searchParams.get('v');
-    if (!videoId) {
-        res.writeHead(400, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ error: 'Video ID required' }));
-        return;
-    }
-
-    const summary = readSummary(videoId);
-    if (summary) {
-        res.writeHead(200, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify(summary));
-    } else {
-        res.writeHead(200, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({}));
-    }
-}
-
-/**
- * GET /api/stats
- *
- * Returns overall learning statistics: total learned videos and watch time in hours.
- *
- * @param {import('http').ServerResponse} res
- */
-function handleStatsGet(res) {
-    try {
-        if (fs.existsSync(STATS_PATH)) {
-            const data = fs.readFileSync(STATS_PATH, 'utf-8');
-            const stats = JSON.parse(data);
-            res.writeHead(200, { 'Content-Type': 'application/json' });
-            res.end(JSON.stringify({
-                totalLearned: stats.totalLearned || 0,
-                totalWatchTimeHours: stats.totalWatchTimeHours || 0
-            }));
-        } else {
-            res.writeHead(200, { 'Content-Type': 'application/json' });
-            res.end(JSON.stringify({ totalLearned: 0, totalWatchTimeHours: 0 }));
-        }
-    } catch (e) {
-        res.writeHead(500, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ error: e.message }));
-    }
-}
-
-/**
- * POST /api/stats
- *
- * Save learning statistics.
- *
- * @param {import('http').IncomingMessage} req
- * @param {import('http').ServerResponse} res
- */
-function handleStatsPost(req, res) {
-    let body = '';
-    req.on('data', chunk => body += chunk);
-    req.on('end', () => {
-        try {
-            const data = JSON.parse(body);
-            fs.writeFileSync(STATS_PATH, JSON.stringify(data, null, 2));
-            res.writeHead(200, { 'Content-Type': 'application/json' });
-            res.end(JSON.stringify({ success: true }));
-        } catch (e) {
-            res.writeHead(500, { 'Content-Type': 'application/json' });
-            res.end(JSON.stringify({ error: e.message }));
-        }
-    });
-}
-
-/**
- * GET /api/learned
- *
- * Load the persisted list of "learned" video IDs and panel state.
- *
- * @param {import('http').ServerResponse} res
- */
-function handleLearnedGet(res) {
-    try {
-        if (fs.existsSync(LEARNED_PATH)) {
-            const data = fs.readFileSync(LEARNED_PATH, 'utf-8');
-            res.writeHead(200, { 'Content-Type': 'application/json' });
-            res.end(data);
-        } else {
-            res.writeHead(200, { 'Content-Type': 'application/json' });
-            res.end(JSON.stringify({ learnedVideos: [], learnedPanelCollapsed: true }));
-        }
-    } catch (e) {
-        res.writeHead(500, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ error: e.message }));
-    }
-}
-
-/**
- * POST /api/learned
- *
- * Save the list of learned video IDs and the panel collapsed state.
- *
- * @param {import('http').IncomingMessage} req
- * @param {import('http').ServerResponse} res
- */
-function handleLearnedPost(req, res) {
-    let body = '';
-    req.on('data', chunk => body += chunk);
-    req.on('end', () => {
-        try {
-            const data = JSON.parse(body);
-            fs.writeFileSync(LEARNED_PATH, JSON.stringify(data, null, 2));
-            res.writeHead(200, { 'Content-Type': 'application/json' });
-            res.end(JSON.stringify({ success: true }));
-        } catch (e) {
-            res.writeHead(500, { 'Content-Type': 'application/json' });
-            res.end(JSON.stringify({ error: e.message }));
-        }
-    });
-}
-
-/**
- * GET /api/progress
- *
- * Load the persisted video progress (time position per video).
- *
- * @param {import('http').ServerResponse} res
- */
-function handleProgressGet(res) {
-    try {
-        if (fs.existsSync(PROGRESS_PATH)) {
-            const data = fs.readFileSync(PROGRESS_PATH, 'utf-8');
-            res.writeHead(200, { 'Content-Type': 'application/json' });
-            res.end(data);
-        } else {
-            res.writeHead(200, { 'Content-Type': 'application/json' });
-            res.end(JSON.stringify({}));
-        }
-    } catch (e) {
-        res.writeHead(500, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ error: e.message }));
-    }
-}
-
-/**
- * POST /api/progress
- *
- * Save the current video progress (time position per video).
- *
- * @param {import('http').IncomingMessage} req
- * @param {import('http').ServerResponse} res
- */
-function handleProgressPost(req, res) {
-    let body = '';
-    req.on('data', chunk => body += chunk);
-    req.on('end', () => {
-        try {
-            const data = JSON.parse(body);
-            fs.writeFileSync(PROGRESS_PATH, JSON.stringify(data, null, 2));
-            res.writeHead(200, { 'Content-Type': 'application/json' });
-            res.end(JSON.stringify({ success: true }));
-        } catch (e) {
-            res.writeHead(500, { 'Content-Type': 'application/json' });
-            res.end(JSON.stringify({ error: e.message }));
-        }
-    });
-}
-
-/**
- * GET /api/vocabular
- *
- * Load the persisted list of vocabular words and panel state.
- *
- * @param {import('http').ServerResponse} res
- */
-function handleVocabularGet(res) {
-    try {
-        if (fs.existsSync(VOCABULAR_PATH)) {
-            const data = fs.readFileSync(VOCABULAR_PATH, 'utf-8');
-            res.writeHead(200, { 'Content-Type': 'application/json' });
-            res.end(data);
-        } else {
-            res.writeHead(200, { 'Content-Type': 'application/json' });
-            res.end(JSON.stringify({ vocabularWords: [], vocabularPanelCollapsed: true }));
-        }
-    } catch (e) {
-        res.writeHead(500, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ error: e.message }));
-    }
-}
-
-/**
- * POST /api/vocabular
- *
- * Save the list of vocabular words and panel collapsed state.
- *
- * @param {import('http').IncomingMessage} req
- * @param {import('http').ServerResponse} res
- */
-function handleVocabularPost(req, res) {
-    let body = '';
-    req.on('data', chunk => body += chunk);
-    req.on('end', () => {
-        try {
-            const data = JSON.parse(body);
-            fs.writeFileSync(VOCABULAR_PATH, JSON.stringify(data, null, 2));
-            res.writeHead(200, { 'Content-Type': 'application/json' });
-            res.end(JSON.stringify({ success: true }));
-        } catch (e) {
-            res.writeHead(500, { 'Content-Type': 'application/json' });
-            res.end(JSON.stringify({ error: e.message }));
-        }
-    });
+function unquote(value) {
+    return /^(["']).*\1$/.test(value) ? value.slice(1, -1) : value;
 }
 
 /**
  * GET /api/transcripts
  *
- * Scan the transcripts directory and return a grouped list of videos
- * with metadata (title, line count, translation availability).
- *
- * @param {import('http').ServerResponse} res
+ * Scan the transcripts directory and return one entry per video with its
+ * title, line count and whether a translation exists.
  */
 function handleListTranscripts(res) {
-    const files = fs.existsSync(TRANSCRIPTS_DIR) ? fs.readdirSync(TRANSCRIPTS_DIR) : [];
     const grouped = {};
 
-    files.forEach(f => {
-        if (f.includes('_vocab.json')) return;
-        const content = fs.readFileSync(path.join(TRANSCRIPTS_DIR, f), 'utf-8');
-        const parsed = parseTranscriptFile(content, f);
-        const videoId = getVideoIdFromFile(content) || f;
-        const isTranslation = f.includes('translation') || f.includes('translate');
+    for (const file of listTranscriptFiles()) {
+        const content = fs.readFileSync(path.join(TRANSCRIPTS_DIR, file), 'utf-8');
+        const parsed = parseTranscriptFile(content, file);
+        const videoId = getVideoIdFromFile(content) || file;
+        const isTranslation = file.includes('translation') || file.includes('translate');
 
         // Case-insensitive, and `url:` is accepted as an alias for `source:`,
         // so plain `Title:` / `URL:` headers from browser extensions also work.
         const titleMatch = content.match(/^title:\s*(.+)$/im);
         const sourceMatch = content.match(/^(?:source|url):\s*(.+)$/im);
-        let fullTitle = titleMatch ? titleMatch[1].trim() : null;
-        let sourceUrl = sourceMatch ? sourceMatch[1].trim() : null;
-        if (fullTitle && /^["']/.test(fullTitle) && /["']$/.test(fullTitle)) {
-            fullTitle = fullTitle.slice(1, -1);
-        }
-        if (sourceUrl && /^["']/.test(sourceUrl) && /["']$/.test(sourceUrl)) {
-            sourceUrl = sourceUrl.slice(1, -1);
-        }
-        let shortTitle = fullTitle;
-        if (fullTitle) {
-            let displayTitle = fullTitle.replace(/^["\u201C\u2018\u201D\u2019]+/, '');
-            const words = displayTitle.split(/\s+/);
-            shortTitle = words.slice(0, 3).join(' ');
-        }
+        const fullTitle = titleMatch ? unquote(titleMatch[1].trim()) : null;
+        const sourceUrl = sourceMatch ? unquote(sourceMatch[1].trim()) : null;
+        const shortTitle = fullTitle
+            ? fullTitle.replace(/^["“‘”’]+/, '').split(/\s+/).slice(0, 3).join(' ')
+            : null;
 
-        if (!grouped[videoId]) {
-            grouped[videoId] = { videoId, title: shortTitle, fullTitle: fullTitle || shortTitle, sourceUrl, lines: 0, hasTranslation: false };
-        }
+        const entry = grouped[videoId] ??= {
+            videoId, title: shortTitle, fullTitle: fullTitle || shortTitle, sourceUrl, lines: 0, hasTranslation: false,
+        };
 
-        if (parsed.length > 0) {
-            if (isTranslation) {
-                grouped[videoId].hasTranslation = true;
-            } else {
-                grouped[videoId].lines = parsed.length;
-                if (!grouped[videoId].title && shortTitle) {
-                    grouped[videoId].title = shortTitle;
-                    grouped[videoId].fullTitle = fullTitle || shortTitle;
-                }
+        if (parsed.length === 0) continue;
+        if (isTranslation) {
+            entry.hasTranslation = true;
+        } else {
+            entry.lines = parsed.length;
+            if (!entry.title && shortTitle) {
+                entry.title = shortTitle;
+                entry.fullTitle = fullTitle || shortTitle;
             }
         }
-    });
+    }
 
-    res.writeHead(200, { 'Content-Type': 'application/json' });
-    res.end(JSON.stringify(Object.values(grouped)));
+    sendJSON(res, 200, Object.values(grouped));
 }
 
 /**
- * Serve a static file from the `public/` directory.
- *
- * @param {URL} url
- * @param {import('http').ServerResponse} res
+ * Serve a static file from `public/`, refusing anything that resolves outside it.
  */
 function handleStatic(url, res) {
-    let filePath = path.join(PUBLIC_DIR, url.pathname === '/' ? 'index.html' : url.pathname);
+    let relative;
+    try {
+        relative = decodeURIComponent(url.pathname === '/' ? '/index.html' : url.pathname);
+    } catch {
+        throw new HttpError(400, 'Bad path');
+    }
+    const filePath = path.join(PUBLIC_DIR, relative);
+    if (!filePath.startsWith(PUBLIC_DIR + path.sep)) throw new HttpError(404, 'File not found');
 
     fs.readFile(filePath, (err, content) => {
         if (err) {
-            if (err.code === 'ENOENT') {
-                res.writeHead(404);
-                res.end('File not found');
-            } else {
-                res.writeHead(500);
-                res.end(err.message);
-            }
-        } else {
-            const ext = path.extname(filePath);
-            const contentTypes = {
-                '.html': 'text/html',
-                '.js': 'application/javascript',
-                '.css': 'text/css',
-                '.json': 'application/json',
-                '.svg': 'image/svg+xml',
-            };
-
-            // Inject runtime config into index.html
-            if (url.pathname === '/' || url.pathname === '/index.html') {
-                const html = content.toString();
-                const configScript = `<script>window.YOTUSCRIPT_CONFIG = { vocabMasteryCount: ${VOCAB_MASTERY_COUNT} };</script>`;
-                content = html.replace('</body>', `${configScript}</body>`);
-            }
-
-            // No cache headers at all means the browser falls back to
-            // heuristic caching and keeps serving a stale app after an edit.
-            // This is a local dev server, so always hand back the current file.
-            res.writeHead(200, {
-                'Content-Type': contentTypes[ext] || 'text/plain',
-                'Cache-Control': 'no-store, must-revalidate',
-            });
-            res.end(content);
+            res.writeHead(err.code === 'ENOENT' || err.code === 'EISDIR' ? 404 : 500);
+            res.end(err.code === 'ENOENT' || err.code === 'EISDIR' ? 'File not found' : err.message);
+            return;
         }
+
+        // Inject runtime config into index.html
+        if (filePath === path.join(PUBLIC_DIR, 'index.html')) {
+            const configScript = `<script>window.YOTUSCRIPT_CONFIG = { vocabMasteryCount: ${VOCAB_MASTERY_COUNT} };</script>`;
+            content = content.toString().replace('</body>', `${configScript}</body>`);
+        }
+
+        // No cache headers at all means the browser falls back to
+        // heuristic caching and keeps serving a stale app after an edit.
+        // This is a local dev server, so always hand back the current file.
+        res.writeHead(200, {
+            'Content-Type': CONTENT_TYPES[path.extname(filePath)] || 'text/plain',
+            'Cache-Control': 'no-store, must-revalidate',
+        });
+        res.end(content);
     });
 }
 
+async function route(req, res) {
+    const url = new URL(req.url, 'http://localhost');
+    const { pathname } = url;
+
+    if (STATE_FILES[pathname]) return handleStateFile(STATE_FILES[pathname], req, res);
+
+    if (VIDEO_JSON[pathname]) {
+        const spec = VIDEO_JSON[pathname];
+        return sendJSON(res, 200, spec.read(requireVideoId(url)) ?? spec.empty());
+    }
+
+    if (pathname === '/api/transcript') return handleTranscript(url, res, 'transcript');
+    if (pathname === '/api/translation') return handleTranscript(url, res, 'translation');
+    if (pathname === '/api/transcripts') return handleListTranscripts(res);
+    if (pathname.startsWith('/api/')) throw new HttpError(404, 'Unknown endpoint');
+
+    return handleStatic(url, res);
+}
+
 /**
- * Main request router.  Called for every incoming HTTP request.
+ * Main request handler. Any error a route throws becomes a JSON error
+ * response instead of an uncaught exception that stops the server.
  *
- * Sets CORS headers, dispatches to the appropriate handler, or falls
- * through to static file serving.
+ * No CORS headers on purpose: the app is served from this same origin, and
+ * `Access-Control-Allow-Origin: *` let any open web page overwrite the
+ * user's learned/progress/vocabular files with a single POST.
  *
  * @param {import('http').IncomingMessage} req
  * @param {import('http').ServerResponse} res
  */
 function setupRoutes(req, res) {
-    const url = new URL(req.url, `http://localhost:${PORT}`);
-
-    res.setHeader('Access-Control-Allow-Origin', '*');
-    res.setHeader('Access-Control-Allow-Methods', 'GET, OPTIONS, POST');
-    res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
-
-    if (req.method === 'OPTIONS') {
-        res.writeHead(204);
-        res.end();
-        return;
-    }
-
-    if (url.pathname === '/api/translation') {
-        handleTranslation(url, res);
-        return;
-    }
-
-    if (url.pathname === '/api/transcript') {
-        handleTranscript(url, res);
-        return;
-    }
-
-    if (url.pathname === '/api/vocab') {
-        handleVocab(url, res);
-        return;
-    }
-
-    if (url.pathname === '/api/grammar') {
-        handleGrammar(url, res);
-        return;
-    }
-
-    if (url.pathname === '/api/summary') {
-        handleSummary(url, res);
-        return;
-    }
-
-    if (url.pathname === '/api/stats' && req.method === 'GET') {
-        handleStatsGet(res);
-        return;
-    }
-
-    if (url.pathname === '/api/stats' && req.method === 'POST') {
-        handleStatsPost(req, res);
-        return;
-    }
-
-    if (url.pathname === '/api/learned' && req.method === 'GET') {
-        handleLearnedGet(res);
-        return;
-    }
-
-    if (url.pathname === '/api/learned' && req.method === 'POST') {
-        handleLearnedPost(req, res);
-        return;
-    }
-
-    if (url.pathname === '/api/vocabular' && req.method === 'GET') {
-        handleVocabularGet(res);
-        return;
-    }
-
-    if (url.pathname === '/api/vocabular' && req.method === 'POST') {
-        handleVocabularPost(req, res);
-        return;
-    }
-
-    if (url.pathname === '/api/progress' && req.method === 'GET') {
-        handleProgressGet(res);
-        return;
-    }
-
-    if (url.pathname === '/api/progress' && req.method === 'POST') {
-        handleProgressPost(req, res);
-        return;
-    }
-
-    if (url.pathname === '/api/transcripts') {
-        handleListTranscripts(res);
-        return;
-    }
-
-    handleStatic(url, res);
+    route(req, res).catch(err => {
+        const status = err instanceof HttpError ? err.status : 500;
+        if (status === 500) console.error(err);
+        if (res.headersSent) {
+            res.end();
+        } else {
+            sendJSON(res, status, { error: err.message });
+        }
+    });
 }
 
 module.exports = { setupRoutes };

@@ -21,9 +21,37 @@ import {
 	setActiveIndex,
 	setIsPaused,
 } from './state.js';
-import { setStatus, formatTime } from './utils.js';
+import { setStatus, formatTime, escapeHTML } from './utils.js';
 import { wrapVocabWords, attachVocabClickHandlers } from './vocab.js';
 import { updateSegmentEndTime } from './player.js';
+
+/** Timestamps within this many seconds count as the same line. */
+const TIMESTAMP_TOLERANCE = 1;
+
+/**
+ * Find the translation line for an original line starting at `time`.
+ *
+ * Lines are matched by timestamp, not by position: if the translation merges
+ * or drops a line, matching by index shifts every following line onto the
+ * wrong English. Translations usually drop the milliseconds (0:05.320 →
+ * 0:05), hence the tolerance. If nothing is that close, the original line
+ * was merged into an earlier translation line, so show that one.
+ *
+ * @param {Array<{time: number, text: string}>} lines - Translation, sorted by time
+ * @param {number} time - Start time of the original line
+ * @returns {{time: number, text: string} | null}
+ */
+export function findTranslationLine(lines, time) {
+	let nearest = null;
+	let previous = null;
+	for (const line of lines) {
+		if (!nearest || Math.abs(line.time - time) < Math.abs(nearest.time - time)) nearest = line;
+		if (line.time <= time) previous = line;
+		if (line.time > time + TIMESTAMP_TOLERANCE) break;
+	}
+	if (nearest && Math.abs(nearest.time - time) <= TIMESTAMP_TOLERANCE) return nearest;
+	return previous;
+}
 
 /**
  * Render the current active transcript line.
@@ -33,9 +61,10 @@ export function renderTranscriptLine() {
 		if (state.activeIndex < 0 || state.activeIndex >= state.transcriptData.length) return;
 
 		const original = wrapVocabWords(state.transcriptData[state.activeIndex].text);
-		const translated = state.hasTranslation && state.translationData[state.activeIndex]
-			? state.translationData[state.activeIndex].text
+		const translatedLine = state.hasTranslation
+			? findTranslationLine(state.translationData, state.transcriptData[state.activeIndex].time)
 			: null;
+		const translated = translatedLine ? escapeHTML(translatedLine.text) : null;
 
 		const pauseIconHtml = state.isSegmentRepeatMode
 			? '<span class="segment-pause-icon"><span class="material-icons">pause</span></span>'

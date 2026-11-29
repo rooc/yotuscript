@@ -194,10 +194,7 @@ function escapeXML(text) {
  * @returns {{ start: number, dur: number, text: string }[] | null}
  */
 function getTranscriptForVideo(videoId, type = 'transcript') {
-    if (!fs.existsSync(TRANSCRIPTS_DIR)) return null;
-
-    const files = fs.readdirSync(TRANSCRIPTS_DIR);
-    for (const file of files) {
+    for (const file of listTranscriptFiles()) {
         const content = fs.readFileSync(path.join(TRANSCRIPTS_DIR, file), 'utf-8');
         const fileVideoId = getVideoIdFromFile(content) || file;
         const isMatchingVideo = file.startsWith(videoId) || fileVideoId === videoId;
@@ -214,15 +211,53 @@ function getTranscriptForVideo(videoId, type = 'transcript') {
 }
 
 /**
+ * List the plain files in the transcripts folder.
+ *
+ * Subfolders and other non-files are skipped: reading one throws EISDIR,
+ * which used to take the whole server down.
+ *
+ * @returns {string[]}
+ */
+function listTranscriptFiles() {
+    try {
+        return fs.readdirSync(TRANSCRIPTS_DIR, { withFileTypes: true })
+            .filter(entry => entry.isFile())
+            .map(entry => entry.name);
+    } catch (e) {
+        if (e.code !== 'ENOENT') console.error(`Cannot list ${TRANSCRIPTS_DIR}: ${e.message}`);
+        return [];
+    }
+}
+
+/**
+ * Read and parse a JSON file, returning `fallback` if it is missing or broken.
+ *
+ * Vocab, grammar and summary files are written by hand or by an AI, so a
+ * stray comma is expected sooner or later. It must cost one empty panel,
+ * not an uncaught exception that kills the server.
+ *
+ * @template T
+ * @param {string} filePath
+ * @param {T} fallback
+ * @returns {any | T}
+ */
+function readJSONFile(filePath, fallback) {
+    try {
+        return JSON.parse(fs.readFileSync(filePath, 'utf-8'));
+    } catch (e) {
+        if (e.code !== 'ENOENT') console.error(`Cannot read ${filePath}: ${e.message}`);
+        return fallback;
+    }
+}
+
+/**
  * Read the vocabulary JSON for a video.
  *
  * @param {string} videoId
- * @returns {Object.<string, string> | null}
+ * @returns {Object | null}
  */
 function readVocab(videoId) {
-    const vocabPath = path.join(VOCAB_DIR, `${videoId}_vocab.json`);
-    if (!fs.existsSync(vocabPath)) return null;
-    return JSON.parse(fs.readFileSync(vocabPath, 'utf-8'));
+    return readJSONFile(path.join(VOCAB_DIR, `${videoId}_vocab.json`), null);
 }
 
 /**
@@ -232,9 +267,7 @@ function readVocab(videoId) {
  * @returns {Array.<{spanish: string, english: string, explanation: string}> | null}
  */
 function readGrammar(videoId) {
-    const grammarPath = path.join(GRAMMAR_DIR, `${videoId}_grammar.json`);
-    if (!fs.existsSync(grammarPath)) return null;
-    return JSON.parse(fs.readFileSync(grammarPath, 'utf-8'));
+    return readJSONFile(path.join(GRAMMAR_DIR, `${videoId}_grammar.json`), null);
 }
 
 /**
@@ -244,9 +277,7 @@ function readGrammar(videoId) {
  * @returns {{summary: string} | null}
  */
 function readSummary(videoId) {
-    const summaryPath = path.join(SUMMARY_DIR, `${videoId}_summary.json`);
-    if (!fs.existsSync(summaryPath)) return null;
-    return JSON.parse(fs.readFileSync(summaryPath, 'utf-8'));
+    return readJSONFile(path.join(SUMMARY_DIR, `${videoId}_summary.json`), null);
 }
 
 /**
@@ -356,6 +387,8 @@ function extractFrontmatter(content) {
 
 module.exports = {
     parseTranscriptFile,
+    listTranscriptFiles,
+    readJSONFile,
     getVideoIdFromFile,
     convertToXML,
     getTranscriptForVideo,

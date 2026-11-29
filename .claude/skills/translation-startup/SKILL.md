@@ -9,7 +9,7 @@ Read configuration and establish translation context before touching any transcr
 
 ## On Session Start
 
-1. **Read `src/config.js`** — Get actual data paths (reads `YOTUSCRIPT_DATA` env var, defaults to `~/Sync/Data/yotuscript`)
+1. **Read `src/config.js`** — Get actual data paths (reads `YOTUSCRIPT_DATA` env var, defaults to `~/Work/yotuscript/.data`)
 2. **`CLAUDE.md`** — Translation workflow and rules; Claude Code loads it automatically, so re-read it only if it is not already in context
 3. **Read `data/a1-a2.json`** — Basic words exclusion list (first 50 lines)
 4. **Check transcript directory** — List available transcript files

@@ -12,6 +12,7 @@ import {
 	setIsVocabularPanelCollapsed,
 } from "./state.js";
 import { saveVocabular } from "./api.js";
+import { escapeHTML } from "./utils.js";
 
 let currentVocabularModalIndex = -1;
 let showingAnswer = false;
@@ -102,8 +103,8 @@ export function renderVocabularWords() {
 			? `${item.word} — ${count}/4 correct ✓ (click to review)`
 			: `${item.word} — Not reviewed yet (click to review)`;
 		html += `
-			<div class="vocabular-tag${reviewedClass}" data-index="${index}" title="${titleText}">
-				<span class="vocabular-tag-text">${item.word}${reviewedIcon}</span>
+			<div class="vocabular-tag${reviewedClass}" data-index="${index}" title="${escapeHTML(titleText)}">
+				<span class="vocabular-tag-text">${escapeHTML(item.word)}${reviewedIcon}</span>
 				<span class="vocabular-tag-remove" data-index="${index}" title="Remove">
 					<span class="material-icons">close</span>
 				</span>
@@ -220,10 +221,10 @@ export function showVocabularModal(index) {
 function renderVocabModalContent(content, item, showAnswer = false) {
 	const count = getReviewCount(item);
 	const posHtml = item.pos
-		? `<div class="vocabular-modal-pos">${item.pos}</div>`
+		? `<div class="vocabular-modal-pos">${escapeHTML(item.pos)}</div>`
 		: "";
 	const contextHtml = item.context
-		? `<div class="vocabular-modal-context">${item.context}</div>`
+		? `<div class="vocabular-modal-context">${escapeHTML(item.context)}</div>`
 		: "";
 
 	// Counter badge
@@ -235,7 +236,7 @@ function renderVocabModalContent(content, item, showAnswer = false) {
 	let promptHtml = "";
 
 	if (showAnswer) {
-		translationHtml = `<div class="vocabular-modal-translation">${item.translation}</div>`;
+		translationHtml = `<div class="vocabular-modal-translation">${escapeHTML(item.translation)}</div>`;
 
 		if (count >= MASTERY_COUNT) {
 			promptHtml = `
@@ -276,7 +277,7 @@ function renderVocabModalContent(content, item, showAnswer = false) {
 				<span class="material-icons">translate</span>
 			</div>
 			<div class="vocabular-modal-text">
-				<div class="vocabular-modal-word">${item.word}${counterBadge}</div>
+				<div class="vocabular-modal-word">${escapeHTML(item.word)}${counterBadge}</div>
 				${posHtml}
 				${translationHtml}
 				${promptHtml}
