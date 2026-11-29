@@ -38,6 +38,15 @@ test('handles CRLF line endings', () => {
     assert.deepEqual(texts(lines), ['uno', 'dos']);
 });
 
+test('ignores bold and bracket timestamps with no text instead of swallowing the next line', () => {
+    assert.deepEqual(starts(parseTranscriptFile('**0:01**\n**0:02** dos\n', 'x.md')), [2]);
+    assert.deepEqual(starts(parseTranscriptFile('[0:01]\n[0:02] dos\n', 'x.md')), [2]);
+});
+
+test('accepts the optional · separator after a bold timestamp', () => {
+    assert.deepEqual(texts(parseTranscriptFile('**0:01** · uno\n', 'x.md')), ['uno']);
+});
+
 test('returns nothing for unsupported extensions', () => {
     assert.deepEqual(parseTranscriptFile('**0:01** uno', 'x.json'), []);
 });

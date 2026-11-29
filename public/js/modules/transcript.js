@@ -21,6 +21,7 @@ import {
 	setActiveIndex,
 	setIsPaused,
 } from './state.js';
+import * as state from './state.js';
 import { setStatus, formatTime, escapeHTML } from './utils.js';
 import { wrapVocabWords, attachVocabClickHandlers } from './vocab.js';
 import { updateSegmentEndTime } from './player.js';
@@ -57,31 +58,29 @@ export function findTranslationLine(lines, time) {
  * Render the current active transcript line.
  */
 export function renderTranscriptLine() {
-	import('./state.js').then(state => {
-		if (state.activeIndex < 0 || state.activeIndex >= state.transcriptData.length) return;
+	if (state.activeIndex < 0 || state.activeIndex >= state.transcriptData.length) return;
 
-		const original = wrapVocabWords(state.transcriptData[state.activeIndex].text);
-		const translatedLine = state.hasTranslation
-			? findTranslationLine(state.translationData, state.transcriptData[state.activeIndex].time)
-			: null;
-		const translated = translatedLine ? escapeHTML(translatedLine.text) : null;
+	const original = wrapVocabWords(state.transcriptData[state.activeIndex].text);
+	const translatedLine = state.hasTranslation
+		? findTranslationLine(state.translationData, state.transcriptData[state.activeIndex].time)
+		: null;
+	const translated = translatedLine ? escapeHTML(translatedLine.text) : null;
 
-		const pauseIconHtml = state.isSegmentRepeatMode
-			? '<span class="segment-pause-icon"><span class="material-icons">pause</span></span>'
-			: '';
+	const pauseIconHtml = state.isSegmentRepeatMode
+		? '<span class="segment-pause-icon"><span class="material-icons">pause</span></span>'
+		: '';
 
-		if (state.isDualMode && translated) {
-			state.transcriptContainer.innerHTML = `
-				<div class="transcript-dual">
-					<div class="transcript-line original"><span>${original}</span>${pauseIconHtml}</div>
-					<div class="transcript-line translated"><span>${translated}</span></div>
-				</div>`;
-		} else {
-			state.transcriptContainer.innerHTML = `<div class="transcript-line"><span>${original}</span>${pauseIconHtml}</div>`;
-		}
-		
-		attachVocabClickHandlers(state.transcriptContainer);
-	});
+	if (state.isDualMode && translated) {
+		state.transcriptContainer.innerHTML = `
+			<div class="transcript-dual">
+				<div class="transcript-line original"><span>${original}</span>${pauseIconHtml}</div>
+				<div class="transcript-line translated"><span>${translated}</span></div>
+			</div>`;
+	} else {
+		state.transcriptContainer.innerHTML = `<div class="transcript-line"><span>${original}</span>${pauseIconHtml}</div>`;
+	}
+	
+	attachVocabClickHandlers(state.transcriptContainer);
 }
 
 /**
@@ -101,11 +100,9 @@ export function updateDisplay() {
 
 	// Auto-pause at end of segment when in segment repeat mode
 	if (isSegmentRepeatMode && activeIndex >= 0 && newIndex > activeIndex && !isPaused) {
-		import('./state.js').then(state => {
-			if (state.player) {
-				state.player.pauseVideo();
-			}
-		});
+		if (state.player) {
+			state.player.pauseVideo();
+		}
 		setIsPaused(true);
 
 		// Keep display on the segment we just watched
@@ -157,18 +154,16 @@ export function updateDisplay() {
  * @param {Function} renderCallback - Callback to re-render transcript
  */
 export function toggleDual(renderCallback) {
-	import('./state.js').then(state => {
-		const newMode = !state.isDualMode;
-		state.setIsDualMode(newMode);
-		
-		const dualBtn = document.getElementById("dualBtn");
-		const fsDualBtn = document.getElementById("fsDualBtn");
-		const vfDualBtn = document.getElementById("vfDualBtn");
-		
-		dualBtn.classList.toggle("active", newMode);
-		fsDualBtn.classList.toggle("active", newMode);
-		if (vfDualBtn) vfDualBtn.classList.toggle("active", newMode);
-		
-		if (state.activeIndex >= 0 && renderCallback) renderCallback();
-	});
+	const newMode = !state.isDualMode;
+	state.setIsDualMode(newMode);
+	
+	const dualBtn = document.getElementById("dualBtn");
+	const fsDualBtn = document.getElementById("fsDualBtn");
+	const vfDualBtn = document.getElementById("vfDualBtn");
+	
+	dualBtn.classList.toggle("active", newMode);
+	fsDualBtn.classList.toggle("active", newMode);
+	if (vfDualBtn) vfDualBtn.classList.toggle("active", newMode);
+	
+	if (state.activeIndex >= 0 && renderCallback) renderCallback();
 }

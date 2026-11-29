@@ -26,15 +26,16 @@ import {
 	fetchGrammar,
 	saveVideoProgress,
 } from './modules/api.js';
+import * as state from './modules/state.js';
 import { setStatus } from './modules/utils.js';
-import { loadVideo, startSync, onPlayerStateChange } from './modules/player.js';
+import { loadVideo, startSync, onPlayerStateChange, togglePause, restartVideo, toggleFullscreen, toggleSegmentRepeat } from './modules/player.js';
 import { renderTranscriptLists, getLastWatchedVideo, getSavedProgress, toggleLearned, toggleLearnedPanel } from './modules/learned.js';
 import { updateStatsDisplay } from './modules/stats.js';
 import { renderGrammarSentences, loadSummary, setupModalHandlers } from './modules/grammar.js';
 import { renderVocabularWords } from './modules/vocabular.js';
 import { setupKeyboardHandlers } from './modules/keyboard.js';
 import { endWatchSession } from './modules/stats.js';
-import { renderTranscriptLine } from './modules/transcript.js';
+import { renderTranscriptLine, toggleDual } from './modules/transcript.js';
 
 /**
  * Load a video by its ID and all associated data.
@@ -113,9 +114,7 @@ async function loadVideoAndData(videoId, options = {}) {
 	]);
 
 	// Update grammar display
-	import('./modules/state.js').then(state => {
-		renderGrammarSentences(state.currentGrammarData);
-	});
+	renderGrammarSentences(state.currentGrammarData);
 
 	// Load video player
 	const savedProgress = getSavedProgress(videoId, videoProgress);
@@ -273,10 +272,8 @@ async function init() {
  * Handle page unload - save progress.
  */
 window.addEventListener("beforeunload", () => {
-	import('./modules/state.js').then(state => {
-		endWatchSession();
-		saveVideoProgress(state.currentVideoId, state.player, state.activeIndex);
-	});
+	endWatchSession();
+	saveVideoProgress(state.currentVideoId, state.player, state.activeIndex);
 });
 
 // Initialize when DOM is ready
@@ -296,10 +293,10 @@ if (document.readyState === 'loading') {
 // Make toggleLearned and toggleLearnedPanel available globally for onclick handlers
 window.toggleLearned = toggleLearned;
 window.toggleLearnedPanel = toggleLearnedPanel;
-window.togglePause = () => import('./modules/player.js').then(m => m.togglePause());
-window.restartVideo = () => import('./modules/player.js').then(m => m.restartVideo());
-window.toggleFullscreen = () => import('./modules/player.js').then(m => m.toggleFullscreen());
-window.toggleSegmentRepeat = () => import('./modules/player.js').then(m => m.toggleSegmentRepeat(renderTranscriptLine));
-window.toggleDual = () => import('./modules/transcript.js').then(m => m.toggleDual(renderTranscriptLine));
+window.togglePause = togglePause;
+window.restartVideo = restartVideo;
+window.toggleFullscreen = toggleFullscreen;
+window.toggleSegmentRepeat = () => toggleSegmentRepeat(renderTranscriptLine);
+window.toggleDual = () => toggleDual(renderTranscriptLine);
 window.renderTranscriptLine = renderTranscriptLine;
 window.toggleSidebar = toggleSidebar;

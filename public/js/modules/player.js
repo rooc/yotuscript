@@ -27,6 +27,7 @@ import {
 	vfDualBtn,
 	vfSegmentRepeatBtn,
 } from './state.js';
+import * as state from './state.js';
 import { pauseBtn as pauseBtnState, fsPauseBtn as fsPauseBtnState, setIsFullscreen, isFullscreen } from './state.js';
 import { setStatus, formatTime } from './utils.js';
 import { saveVideoProgress } from './api.js';
@@ -317,72 +318,68 @@ export function restartVideo() {
  * Rewind 5 seconds or go to previous timestamp (in segment repeat mode).
  */
 export function rewindBack() {
-	import('./state.js').then(state => {
-		let targetTime;
-		let newIndex = state.activeIndex;
-		
-		if (state.isSegmentRepeatMode) {
-			// In segment repeat mode: go to start of previous timestamp and update activeIndex
-			if (state.activeIndex > 0) {
-				newIndex = state.activeIndex - 1;
-				targetTime = state.transcriptData[newIndex].time;
-				state.setActiveIndex(newIndex);
-				// Update segment end time for the new segment
-				updateSegmentEndTime();
-				// Immediately render the new transcript line
-				renderTranscriptLine();
-			} else if (state.activeIndex === 0) {
-				targetTime = state.transcriptData[0].time;
-			} else {
-				targetTime = Math.max(0, state.player?.getCurrentTime() - 5 || 0);
-			}
+	let targetTime;
+	let newIndex = state.activeIndex;
+	
+	if (state.isSegmentRepeatMode) {
+		// In segment repeat mode: go to start of previous timestamp and update activeIndex
+		if (state.activeIndex > 0) {
+			newIndex = state.activeIndex - 1;
+			targetTime = state.transcriptData[newIndex].time;
+			state.setActiveIndex(newIndex);
+			// Update segment end time for the new segment
+			updateSegmentEndTime();
+			// Immediately render the new transcript line
+			renderTranscriptLine();
+		} else if (state.activeIndex === 0) {
+			targetTime = state.transcriptData[0].time;
 		} else {
-			// Normal mode: rewind 5 seconds
 			targetTime = Math.max(0, state.player?.getCurrentTime() - 5 || 0);
 		}
-		
-		if (state.player) {
-			state.player.seekTo(targetTime, true);
-			// Update currentTime immediately so updateDisplay() calculates correct index
-			state.setCurrentTime(targetTime);
-		}
-		updateDisplay();
-	});
+	} else {
+		// Normal mode: rewind 5 seconds
+		targetTime = Math.max(0, state.player?.getCurrentTime() - 5 || 0);
+	}
+	
+	if (state.player) {
+		state.player.seekTo(targetTime, true);
+		// Update currentTime immediately so updateDisplay() calculates correct index
+		state.setCurrentTime(targetTime);
+	}
+	updateDisplay();
 }
 
 /**
  * Forward 5 seconds or go to next timestamp (in segment repeat mode).
  */
 export function rewindForward() {
-	import('./state.js').then(state => {
-		let targetTime;
-		let newIndex = state.activeIndex;
-		
-		if (state.isSegmentRepeatMode) {
-			// In segment repeat mode: go to start of next timestamp and update activeIndex
-			if (state.activeIndex >= 0 && state.activeIndex < state.transcriptData.length - 1) {
-				newIndex = state.activeIndex + 1;
-				targetTime = state.transcriptData[newIndex].time;
-				state.setActiveIndex(newIndex);
-				// Update segment end time for the new segment
-				updateSegmentEndTime();
-				// Immediately render the new transcript line
-				renderTranscriptLine();
-			} else {
-				targetTime = (state.player?.getCurrentTime() || 0) + 5;
-			}
+	let targetTime;
+	let newIndex = state.activeIndex;
+	
+	if (state.isSegmentRepeatMode) {
+		// In segment repeat mode: go to start of next timestamp and update activeIndex
+		if (state.activeIndex >= 0 && state.activeIndex < state.transcriptData.length - 1) {
+			newIndex = state.activeIndex + 1;
+			targetTime = state.transcriptData[newIndex].time;
+			state.setActiveIndex(newIndex);
+			// Update segment end time for the new segment
+			updateSegmentEndTime();
+			// Immediately render the new transcript line
+			renderTranscriptLine();
 		} else {
-			// Normal mode: forward 5 seconds
 			targetTime = (state.player?.getCurrentTime() || 0) + 5;
 		}
-		
-		if (state.player) {
-			state.player.seekTo(targetTime, true);
-			// Update currentTime immediately so updateDisplay() calculates correct index
-			state.setCurrentTime(targetTime);
-		}
-		updateDisplay();
-	});
+	} else {
+		// Normal mode: forward 5 seconds
+		targetTime = (state.player?.getCurrentTime() || 0) + 5;
+	}
+	
+	if (state.player) {
+		state.player.seekTo(targetTime, true);
+		// Update currentTime immediately so updateDisplay() calculates correct index
+		state.setCurrentTime(targetTime);
+	}
+	updateDisplay();
 }
 
 /**
@@ -406,83 +403,77 @@ export function toggleFullscreen() {
  */
 export function toggleSegmentRepeat(renderCallback) {
 	const newMode = !isSegmentRepeatMode;
-	import('./state.js').then(state => {
-		state.setIsSegmentRepeatMode(newMode);
-		
-		segmentRepeatBtn.classList.toggle("active", newMode);
-		if (fsSegmentRepeatBtn) fsSegmentRepeatBtn.classList.toggle("active", newMode);
-		if (vfSegmentRepeatBtn) vfSegmentRepeatBtn.classList.toggle("active", newMode);
+	state.setIsSegmentRepeatMode(newMode);
+	
+	segmentRepeatBtn.classList.toggle("active", newMode);
+	if (fsSegmentRepeatBtn) fsSegmentRepeatBtn.classList.toggle("active", newMode);
+	if (vfSegmentRepeatBtn) vfSegmentRepeatBtn.classList.toggle("active", newMode);
 
-		console.log(`SegmentRepeat: Mode ${newMode ? 'ON' : 'OFF'}`);
+	console.log(`SegmentRepeat: Mode ${newMode ? 'ON' : 'OFF'}`);
 
-		if (newMode) {
-			updateSegmentEndTime();
-			setStatus("Segment repeat mode ON - Press Enter to replay");
-		} else {
-			setSegmentRepeatEndTime(null);
-			setStatus("Segment repeat mode OFF");
-		}
+	if (newMode) {
+		updateSegmentEndTime();
+		setStatus("Segment repeat mode ON - Press Enter to replay");
+	} else {
+		setSegmentRepeatEndTime(null);
+		setStatus("Segment repeat mode OFF");
+	}
 
-		if (renderCallback) renderCallback();
-	});
+	if (renderCallback) renderCallback();
 }
 
 /**
  * Update segment end time for repeat mode.
  */
 export function updateSegmentEndTime() {
-	import('./state.js').then(state => {
-		if (state.activeIndex < 0 || state.activeIndex >= state.transcriptData.length) {
-			setSegmentRepeatEndTime(null);
-			console.log("SegmentRepeat: Invalid index, endTime cleared");
-			return;
-		}
-		
-		const currentSegment = state.transcriptData[state.activeIndex];
-		const nextSegment = state.transcriptData[state.activeIndex + 1];
-		
-		if (nextSegment) {
-			setSegmentRepeatEndTime(nextSegment.time);
-			console.log(`SegmentRepeat: End time set to ${nextSegment.time}s (next segment start)`);
-		} else {
-			// Last segment - use current segment time + duration
-			setSegmentRepeatEndTime(currentSegment.time + (currentSegment.dur || 3));
-			console.log(`SegmentRepeat: End time set to ${currentSegment.time + (currentSegment.dur || 3)}s (last segment + duration)`);
-		}
-	});
+	if (state.activeIndex < 0 || state.activeIndex >= state.transcriptData.length) {
+		setSegmentRepeatEndTime(null);
+		console.log("SegmentRepeat: Invalid index, endTime cleared");
+		return;
+	}
+	
+	const currentSegment = state.transcriptData[state.activeIndex];
+	const nextSegment = state.transcriptData[state.activeIndex + 1];
+	
+	if (nextSegment) {
+		setSegmentRepeatEndTime(nextSegment.time);
+		console.log(`SegmentRepeat: End time set to ${nextSegment.time}s (next segment start)`);
+	} else {
+		// Last segment - use current segment time + duration
+		setSegmentRepeatEndTime(currentSegment.time + (currentSegment.dur || 3));
+		console.log(`SegmentRepeat: End time set to ${currentSegment.time + (currentSegment.dur || 3)}s (last segment + duration)`);
+	}
 }
 
 /**
  * Replay current segment.
  */
 export function replayCurrentSegment() {
-	import('./state.js').then(state => {
-		if (state.activeIndex < 0 || state.activeIndex >= state.transcriptData.length) return;
+	if (state.activeIndex < 0 || state.activeIndex >= state.transcriptData.length) return;
 
-		const segmentTime = state.transcriptData[state.activeIndex].time;
-		console.log(`SegmentRepeat: Replaying segment ${state.activeIndex + 1} from ${segmentTime}s`);
-		setCurrentTime(segmentTime);
+	const segmentTime = state.transcriptData[state.activeIndex].time;
+	console.log(`SegmentRepeat: Replaying segment ${state.activeIndex + 1} from ${segmentTime}s`);
+	setCurrentTime(segmentTime);
 
-		if (player) {
-			player.seekTo(segmentTime, true);
-			player.playVideo();
-		}
+	if (player) {
+		player.seekTo(segmentTime, true);
+		player.playVideo();
+	}
 
-		setIsPaused(false);
-		updateSegmentEndTime();
-		updateDisplay();
+	setIsPaused(false);
+	updateSegmentEndTime();
+	updateDisplay();
 
-		// Update button icons
-		const icon = pauseBtn.querySelector(".material-icons");
-		const fsIcon = fsPauseBtn.querySelector(".material-icons");
-		const vfIcon = vfPauseBtn?.querySelector(".material-icons");
-		if (icon) icon.textContent = "pause";
-		if (fsIcon) fsIcon.textContent = "pause";
-		if (vfIcon) vfIcon.textContent = "pause";
-		pauseBtn.classList.remove("active");
-		fsPauseBtn.classList.remove("active");
-		if (vfPauseBtn) vfPauseBtn.classList.remove("active");
-	});
+	// Update button icons
+	const icon = pauseBtn.querySelector(".material-icons");
+	const fsIcon = fsPauseBtn.querySelector(".material-icons");
+	const vfIcon = vfPauseBtn?.querySelector(".material-icons");
+	if (icon) icon.textContent = "pause";
+	if (fsIcon) fsIcon.textContent = "pause";
+	if (vfIcon) vfIcon.textContent = "pause";
+	pauseBtn.classList.remove("active");
+	fsPauseBtn.classList.remove("active");
+	if (vfPauseBtn) vfPauseBtn.classList.remove("active");
 }
 
 /**

@@ -12,6 +12,7 @@ import {
 import { closeVocabularModal } from './vocabular.js';
 import { fetchSummary } from './api.js';
 import { escapeHTML } from './utils.js';
+import { toggleFullscreen } from './player.js';
 
 let currentSummary = null;
 let currentGrammarModalIndex = -1;
@@ -178,7 +179,7 @@ export function setupModalHandlers() {
 			} else if (shortcutsModal && shortcutsModal.classList.contains("active")) {
 				shortcutsModal.classList.remove("active");
 			} else if (document.body.classList.contains("fullscreen")) {
-				import('./player.js').then(m => m.toggleFullscreen());
+				toggleFullscreen();
 			}
 		}
 	});

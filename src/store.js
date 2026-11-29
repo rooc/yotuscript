@@ -14,14 +14,44 @@ const path = require('path');
 const fs = require('fs');
 const { TRANSCRIPTS_DIR, VOCAB_DIR, GRAMMAR_DIR, SUMMARY_DIR } = require('./config');
 
+/** `M:SS`, `H:MM:SS`, either with optional `.mmm` — capture groups 1-4. */
+const TIMESTAMP = String.raw`(\d{1,2}):(\d{2})(?::(\d{2}))?(?:\.(\d{3}))?`;
+
+/**
+ * Timestamped-line formats, tried in order; the first that matches anything wins.
+ * Group 5 is the text. `[ \t]*` rather than `\s*` so a timestamp with no text
+ * after it is skipped instead of swallowing the next line as its text.
+ */
+const LINE_FORMATS = [
+    // **M:SS** Text — the preferred format (a · or • separator is optional)
+    new RegExp(String.raw`\*\*${TIMESTAMP}\*\*[ \t]*(?:[·•][ \t]*)?(\S.*)`, 'g'),
+    // [M:SS] Text
+    new RegExp(String.raw`\[${TIMESTAMP}\][ \t]*(\S.*)`, 'g'),
+    // (M:SS) Text — as pasted from browser extensions. Anchored to line start
+    // so parentheses inside the text are not matched.
+    new RegExp(String.raw`^\(${TIMESTAMP}\)[ \t]*(\S.*)$`, 'gm'),
+];
+
+const SRT_BLOCK = /(\d+)[ \t]*\r?\n(\d{2}):(\d{2}):(\d{2}),(\d{3})\s*-->\s*(\d{2}):(\d{2}):(\d{2}),(\d{3})[ \t]*\r?\n((?:[^\r\n]+(?:\r?\n(?![ \t]*\d+\r?\n\d{2}:\d{2}:\d{2},\d{3})[^\r\n]+)*)*)/g;
+
+/**
+ * Seconds from timestamp parts. With three parts the first is hours,
+ * with two (`third` undefined) the first is minutes.
+ */
+function toSeconds(first, second, third, millis) {
+    const [a, b] = [Number(first), Number(second)];
+    const whole = third === undefined ? a * 60 + b : a * 3600 + b * 60 + Number(third);
+    return whole + (millis ? Number(millis) / 1000 : 0);
+}
+
 /**
  * Parse a transcript file into timed lines.
  *
- * Supports multiple timestamp formats:
- *   **H:MM:SS** Text  (or **MM:SS** Text) - markdown bold
- *   [MM:SS] Text                           - bracket timestamps
- *   (MM:SS) Text                           - parenthesised timestamps (browser extensions)
- *   SRT format: HH:MM:SS,mmm --> HH:MM:SS,mmm with sequential numbers
+ * Supports, in this order of precedence:
+ *   SRT blocks: number, HH:MM:SS,mmm --> HH:MM:SS,mmm, text
+ *   **H:MM:SS** Text  (or **M:SS** Text) - markdown bold
+ *   [M:SS] Text                           - bracket timestamps
+ *   (M:SS) Text                           - parenthesised timestamps (browser extensions)
  *
  * @param {string} content  — raw file content
  * @param {string} filename — used to decide parser based on extension
@@ -29,109 +59,25 @@ const { TRANSCRIPTS_DIR, VOCAB_DIR, GRAMMAR_DIR, SUMMARY_DIR } = require('./conf
  */
 function parseTranscriptFile(content, filename) {
     const ext = path.extname(filename).toLowerCase();
-    const lines = [];
+    if (!['.md', '.txt', '.srt'].includes(ext)) return [];
 
-    if (ext === '.md' || ext === '.txt' || ext === '.srt') {
-        // Remove YAML frontmatter if present
-        const contentWithoutFrontmatter = content.replace(/^---\s*\n[\s\S]*?\n---\s*\n/, '');
+    const body = content.replace(/^---\s*\n[\s\S]*?\n---\s*\n/, '');
 
-        // Try SRT format first: sequential number, timestamp line, text
-        // Pattern: number\nHH:MM:SS,mmm --> HH:MM:SS,mmm\ntext
-        // Handles optional blank lines between entries and multi-line text
-        const srtRegex = /(\d+)[ \t]*\r?\n(\d{2}):(\d{2}):(\d{2}),(\d{3})\s*-->\s*(\d{2}):(\d{2}):(\d{2}),(\d{3})[ \t]*\r?\n((?:[^\r\n]+(?:\r?\n(?![ \t]*\d+\r?\n\d{2}:\d{2}:\d{2},\d{3})[^\r\n]+)*)*)/g;
-        let match;
-        while ((match = srtRegex.exec(contentWithoutFrontmatter)) !== null) {
-            const hours = parseInt(match[2]);
-            const mins = parseInt(match[3]);
-            const secs = parseInt(match[4]);
-            const ms = parseInt(match[5]);
-            const endHours = parseInt(match[6]);
-            const endMins = parseInt(match[7]);
-            const endSecs = parseInt(match[8]);
-            const endMs = parseInt(match[9]);
+    const srt = [...body.matchAll(SRT_BLOCK)].map(m => {
+        const start = toSeconds(m[2], m[3], m[4], m[5]);
+        return { start, dur: toSeconds(m[6], m[7], m[8], m[9]) - start, text: m[10].trim().replace(/\n+/g, ' ') };
+    });
+    if (srt.length > 0) return srt;
 
-            const startTime = hours * 3600 + mins * 60 + secs + ms / 1000;
-            const endTime = endHours * 3600 + endMins * 60 + endSecs + endMs / 1000;
-            const duration = endTime - startTime;
-            const text = match[10].trim().replace(/\n+/g, ' ');
-
-            lines.push({ start: startTime, dur: duration, text: text });
-        }
-
-        // Primary format: **H:MM:SS.mmm** Text or **MM:SS.mmm** Text (· separator optional)
-        if (lines.length === 0) {
-            const regex = /\*\*(\d{1,2}):(\d{2})(?::(\d{2}))?(?:\.(\d{3}))?\*\*\s*(?:[·•]\s*)?(.+)/g;
-            while ((match = regex.exec(content)) !== null) {
-                const first = parseInt(match[1]);
-                const second = parseInt(match[2]);
-                const third = match[3] ? parseInt(match[3]) : null;
-                const millis = match[4] ? parseInt(match[4]) : 0;
-
-                let time;
-                if (third !== null) {
-                    // H:MM:SS[.mmm]
-                    time = first * 3600 + second * 60 + third;
-                } else {
-                    // M:SS[.mmm]
-                    time = first * 60 + second;
-                }
-                if (millis > 0) {
-                    time += millis / 1000;
-                }
-
-                lines.push({ start: time, dur: 3, text: match[5].trim() });
-            }
-        }
-
-        // Fallback format: [MM:SS.mmm] Text
-        if (lines.length === 0) {
-            const regex2 = /\[(\d{1,2}):(\d{2})(?::(\d{2}))?(?:\.(\d{3}))?\]\s*(.+)/g;
-            while ((match = regex2.exec(content)) !== null) {
-                const first = parseInt(match[1]);
-                const second = parseInt(match[2]);
-                const third = match[3] ? parseInt(match[3]) : null;
-                const millis = match[4] ? parseInt(match[4]) : 0;
-
-                let time;
-                if (third !== null) {
-                    time = first * 3600 + second * 60 + third;
-                } else {
-                    time = first * 60 + second;
-                }
-                if (millis > 0) {
-                    time += millis / 1000;
-                }
-
-                lines.push({ start: time, dur: 3, text: match[5].trim() });
-            }
-        }
-
-        // Fallback format: (MM:SS.mmm) Text — as pasted from browser extensions.
-        // Anchored to line start so parentheses inside the text are not matched.
-        if (lines.length === 0) {
-            const regex3 = /^\((\d{1,2}):(\d{2})(?::(\d{2}))?(?:\.(\d{3}))?\)[ \t]*(\S.*)$/gm;
-            while ((match = regex3.exec(contentWithoutFrontmatter)) !== null) {
-                const first = parseInt(match[1]);
-                const second = parseInt(match[2]);
-                const third = match[3] ? parseInt(match[3]) : null;
-                const millis = match[4] ? parseInt(match[4]) : 0;
-
-                let time;
-                if (third !== null) {
-                    time = first * 3600 + second * 60 + third;
-                } else {
-                    time = first * 60 + second;
-                }
-                if (millis > 0) {
-                    time += millis / 1000;
-                }
-
-                lines.push({ start: time, dur: 3, text: match[5].trim() });
-            }
-        }
+    for (const format of LINE_FORMATS) {
+        const lines = [...body.matchAll(format)].map(m => ({
+            start: toSeconds(m[1], m[2], m[3], m[4]),
+            dur: 3,
+            text: m[5].trim(),
+        }));
+        if (lines.length > 0) return lines;
     }
-
-    return lines;
+    return [];
 }
 
 /**
@@ -280,111 +226,6 @@ function readSummary(videoId) {
     return readJSONFile(path.join(SUMMARY_DIR, `${videoId}_summary.json`), null);
 }
 
-/**
- * Merge short transcript lines into longer segments (80-120 characters).
- *
- * @param {{ start: number, dur: number, text: string }[]} lines - Parsed transcript lines
- * @param {number} minLength - Minimum target length per merged segment (default: 80)
- * @param {number} maxLength - Maximum target length per merged segment (default: 120)
- * @returns {{ start: number, dur: number, text: string }[]} Merged segments
- */
-function mergeTranscriptLines(lines, minLength = 80, maxLength = 120) {
-    if (lines.length === 0) return [];
-    
-    const merged = [];
-    let current = { ...lines[0] };
-    
-    for (let i = 1; i < lines.length; i++) {
-        const line = lines[i];
-        const combinedText = current.text + ' ' + line.text;
-        const combinedLength = combinedText.length;
-        
-        if (combinedLength <= maxLength) {
-            // Can merge - add to current segment
-            current.text = combinedText;
-            current.dur = (line.start + line.dur) - current.start;
-        } else if (current.text.length < minLength) {
-            // Current is too short, merge anyway (but don't exceed maxLength too much)
-            if (combinedLength <= maxLength + 20) {
-                current.text = combinedText;
-                current.dur = (line.start + line.dur) - current.start;
-            } else {
-                // Would exceed max by too much, start new segment
-                merged.push(current);
-                current = { ...line };
-            }
-        } else {
-            // Current is good length, start new segment
-            merged.push(current);
-            current = { ...line };
-        }
-    }
-    
-    // Don't forget the last segment
-    merged.push(current);
-    
-    return merged;
-}
-
-/**
- * Format seconds as MM:SS[.mmm] or H:MM:SS[.mmm] timestamp.
- * Preserves milliseconds when present in the input.
- *
- * @param {number} seconds - Time in seconds (may include fractional milliseconds)
- * @returns {string} Formatted timestamp
- */
-function formatTimestamp(seconds) {
-    const hours = Math.floor(seconds / 3600);
-    const mins = Math.floor((seconds % 3600) / 60);
-    const secs = Math.floor(seconds % 60);
-    const ms = Math.round((seconds % 1) * 1000);
-    
-    if (hours > 0) {
-        if (ms > 0) {
-            return `${hours}:${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}.${ms.toString().padStart(3, '0')}`;
-        }
-        return `${hours}:${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
-    }
-    
-    if (ms > 0) {
-        return `${mins}:${secs.toString().padStart(2, '0')}.${ms.toString().padStart(3, '0')}`;
-    }
-    return `${mins}:${secs.toString().padStart(2, '0')}`;
-}
-
-/**
- * Convert transcript segments to markdown format with **MM:SS** timestamps.
- *
- * @param {{ start: number, dur: number, text: string }[]} lines - Transcript lines
- * @param {string} frontmatter - Optional YAML frontmatter to preserve
- * @returns {string} Markdown formatted transcript
- */
-function convertToMarkdown(lines, frontmatter = '') {
-    const content = lines.map(line => {
-        const timestamp = formatTimestamp(line.start);
-        return `**${timestamp}** ${line.text}`;
-    }).join('\n');
-    
-    if (frontmatter) {
-        return frontmatter + '\n' + content;
-    }
-    return content;
-}
-
-/**
- * Extract YAML frontmatter from content if present.
- *
- * @param {string} content - File content
- * @returns {{ frontmatter: string, body: string }} Frontmatter and body
- */
-function extractFrontmatter(content) {
-    const match = content.match(/^(---\s*\n[\s\S]*?\n---\s*\n)([\s\S]*)$/);
-    if (match) {
-        return { frontmatter: match[1].trim(), body: match[2] };
-    }
-    return { frontmatter: '', body: content };
-}
-
 module.exports = {
     parseTranscriptFile,
     listTranscriptFiles,
@@ -395,8 +236,4 @@ module.exports = {
     readVocab,
     readGrammar,
     readSummary,
-    mergeTranscriptLines,
-    convertToMarkdown,
-    extractFrontmatter,
-    formatTimestamp,
 };
