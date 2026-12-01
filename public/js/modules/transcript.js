@@ -98,12 +98,42 @@ export function updateDisplay() {
 		}
 	}
 
-	// Auto-pause at end of segment when in segment repeat mode
-	if (isSegmentRepeatMode && activeIndex >= 0 && newIndex > activeIndex && !isPaused) {
+	// Resumed after a "line finished" pause: continue with the next line from its start.
+	// (Without this, the line that just finished is still active, time is already past
+	// its end, and the check below would pause again right away.)
+	if (isSegmentRepeatMode && state.segmentEndReached && !isPaused) {
+		state.setSegmentEndReached(false);
+		const next = activeIndex + 1;
+		// Only when the player is still at the boundary; after a manual seek, follow the seek
+		if (next < transcriptData.length && newIndex <= next) {
+			const nextStart = transcriptData[next].time;
+			setActiveIndex(next);
+			state.setCurrentTime(nextStart);
+			if (state.player) state.player.seekTo(nextStart, true);
+			newIndex = next;
+			updateSegmentEndTime();
+			renderTranscriptLine();
+		} else if (next >= transcriptData.length) {
+			// Last line already played: let the video run to the end
+			state.setSegmentRepeatEndTime(null);
+		}
+	}
+
+	// Auto-pause at end of the current line when in segment repeat mode.
+	// A jump far past the end (seek) is not "the line finished" — just follow it.
+	if (
+		isSegmentRepeatMode &&
+		!isPaused &&
+		activeIndex >= 0 &&
+		segmentRepeatEndTime !== null &&
+		currentTime >= segmentRepeatEndTime &&
+		currentTime < segmentRepeatEndTime + 1
+	) {
 		if (state.player) {
 			state.player.pauseVideo();
 		}
 		setIsPaused(true);
+		state.setSegmentEndReached(true);
 
 		// Keep display on the segment we just watched
 		renderTranscriptLine();
@@ -111,13 +141,16 @@ export function updateDisplay() {
 		// Update button icons
 		const icon = pauseBtn.querySelector(".material-icons");
 		const fsIcon = fsPauseBtn.querySelector(".material-icons");
+		const vfIcon = state.vfPauseBtn?.querySelector(".material-icons");
 		if (icon) icon.textContent = "play_arrow";
 		if (fsIcon) fsIcon.textContent = "play_arrow";
+		if (vfIcon) vfIcon.textContent = "play_arrow";
 		pauseBtn.classList.add("active");
 		fsPauseBtn.classList.add("active");
+		if (state.vfPauseBtn) state.vfPauseBtn.classList.add("active");
 
 		const segmentModeIndicator = " [REPEAT]";
-		const segmentCompleteMsg = ` - Segment ${activeIndex + 1} complete (Enter to replay)`;
+		const segmentCompleteMsg = ` - Segment ${activeIndex + 1} complete (Enter to replay, Space for next)`;
 		setStatus(
 			`${formatTime(currentTime)} / ${formatTime(totalDuration)} | Line ${activeIndex + 1}/${transcriptData.length}${segmentModeIndicator} (PAUSED)${segmentCompleteMsg}`,
 		);

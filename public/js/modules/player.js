@@ -426,6 +426,8 @@ export function toggleSegmentRepeat(renderCallback) {
  * Update segment end time for repeat mode.
  */
 export function updateSegmentEndTime() {
+	// Any explicit (re)targeting of a line cancels a pending "line finished" pause
+	state.setSegmentEndReached(false);
 	if (state.activeIndex < 0 || state.activeIndex >= state.transcriptData.length) {
 		setSegmentRepeatEndTime(null);
 		console.log("SegmentRepeat: Invalid index, endTime cleared");

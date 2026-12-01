@@ -28,6 +28,8 @@ export let vocabData = {};
 // --- Segment Repeat State ---
 export let isSegmentRepeatMode = false;
 export let segmentRepeatEndTime = null;
+/** True while paused because the current line finished (repeat mode). */
+export let segmentEndReached = false;
 export let lastRewindTime = 0;
 
 // --- Learned Videos State ---
@@ -83,6 +85,7 @@ export function setVocabData(value) { vocabData = value; }
 
 export function setIsSegmentRepeatMode(value) { isSegmentRepeatMode = value; }
 export function setSegmentRepeatEndTime(value) { segmentRepeatEndTime = value; }
+export function setSegmentEndReached(value) { segmentEndReached = value; }
 export function setLastRewindTime(value) { lastRewindTime = value; }
 
 export function setLearnedVideos(value) { learnedVideos = value; }
