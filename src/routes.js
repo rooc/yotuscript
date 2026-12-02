@@ -12,6 +12,7 @@ const {
     parseTranscriptFile, getVideoIdFromFile, convertToXML, listTranscriptFiles, readJSONFile,
     getTranscriptForVideo, readVocab, readGrammar, readSummary,
 } = require('./store');
+const { handleLiveReload, CLIENT_SCRIPT } = require('./livereload');
 
 const PUBLIC_DIR = path.join(ROOT_DIR, 'public');
 const MAX_BODY_BYTES = 5 * 1024 * 1024;
@@ -227,7 +228,7 @@ function handleStatic(url, res) {
         // Inject runtime config into index.html
         if (filePath === path.join(PUBLIC_DIR, 'index.html')) {
             const configScript = `<script>window.YOTUSCRIPT_CONFIG = { vocabMasteryCount: ${VOCAB_MASTERY_COUNT} };</script>`;
-            content = content.toString().replace('</body>', `${configScript}</body>`);
+            content = content.toString().replace('</body>', `${configScript}${CLIENT_SCRIPT}</body>`);
         }
 
         // No cache headers at all means the browser falls back to
@@ -255,6 +256,7 @@ async function route(req, res) {
     if (pathname === '/api/transcript') return handleTranscript(url, res, 'transcript');
     if (pathname === '/api/translation') return handleTranscript(url, res, 'translation');
     if (pathname === '/api/transcripts') return handleListTranscripts(res);
+    if (pathname === '/api/livereload') return handleLiveReload(req, res, PUBLIC_DIR);
     if (pathname.startsWith('/api/')) throw new HttpError(404, 'Unknown endpoint');
 
     return handleStatic(url, res);
