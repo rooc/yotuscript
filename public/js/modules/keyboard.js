@@ -23,6 +23,21 @@ import { setStatus } from './utils.js';
 export function setupKeyboardHandlers() {
 	document.addEventListener("keydown", handleKeyDown);
 
+	// The YouTube player is a cross-origin iframe: once it has focus, keystrokes
+	// go to YouTube and never reach our document listeners. Clicking the video
+	// moves focus there and fires `blur` on our window, so hand focus straight
+	// back. The click itself has already been delivered, so YouTube's own
+	// controls (play, settings, captions) still respond to the mouse.
+	window.addEventListener("blur", () => {
+		setTimeout(() => {
+			const el = document.activeElement;
+			if (el && el.tagName === "IFRAME" && el.id === "player") {
+				el.blur();
+				window.focus();
+			}
+		}, 0);
+	});
+
 	// Close shortcuts modal when clicking outside
 	const shortcutsModal = document.getElementById("shortcutsModal");
 	if (shortcutsModal) {
