@@ -18,6 +18,7 @@
 	--border: oklch(30.98% 0.0308 276.67);
 	--border-light: oklch(40% 0.035 275);
 	--vocab-underline: oklch(70% 0.08 276);
+	--vocab-saved: oklch(76% 0.14 155);
 	--tooltip-bg: oklch(20% 0.04 275);
 	--tooltip-text: oklch(95% 0.12 220);
 	--tooltip-shadow: oklch(0% 0 0 / 0.3);
@@ -758,7 +759,7 @@ button.danger:hover {
 	background: var(--tooltip-bg);
 	color: var(--tooltip-text);
 	padding: var(--space-3) var(--space-4);
-	border-radius: var(--radius-md);
+	border-radius: 0;
 	font-size: var(--text-xl);
 	font-family: "Nunito", sans-serif;
 	white-space: nowrap;
@@ -1317,11 +1318,34 @@ button.active {
 	position: relative;
 	transition: background-color 0.2s;
 	padding: 0 0.1rem;
-	border-radius: var(--radius-xs);
 }
 
 .vocab-word:hover {
 	background-color: var(--bg-hover);
+}
+
+/* Phrase already in the vocabular list */
+.vocab-word.saved {
+	border-bottom: 1px solid var(--vocab-saved);
+}
+
+/* Click feedback: added / already saved */
+.vocab-word.vocab-flash-added {
+	animation: vocab-flash-added 0.9s ease-out;
+}
+
+.vocab-word.vocab-flash-exists {
+	animation: vocab-flash-exists 0.6s ease-out;
+}
+
+@keyframes vocab-flash-added {
+	0% { background-color: var(--vocab-saved); color: var(--bg-primary); }
+	100% { background-color: transparent; }
+}
+
+@keyframes vocab-flash-exists {
+	0% { background-color: var(--bg-hover-alt); }
+	100% { background-color: transparent; }
 }
 
 /* Summary Modal */

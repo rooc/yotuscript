@@ -4,9 +4,9 @@
  * Vocabulary highlighting, tooltips, and word wrapping.
  */
 
-import { vocabData } from './state.js';
+import { vocabData, vocabularWords } from './state.js';
 import { handleVocabWordClick } from './vocabular.js';
-import { escapeHTML } from './utils.js';
+import { escapeHTML, setStatus } from './utils.js';
 
 /**
  * Wrap vocabulary words in transcript text with tooltip spans.
@@ -36,6 +36,7 @@ export function wrapVocabWords(text) {
 
 	// Escape the plain text between matches as well as the matches themselves:
 	// the line comes from a transcript file and is inserted with innerHTML.
+	const saved = new Set(vocabularWords.map((item) => item.word));
 	let result = "";
 	let pos = 0;
 	for (const match of matches) {
@@ -46,7 +47,7 @@ export function wrapVocabWords(text) {
 			: (vocabEntry?.translation || match.word);
 
 		result += escapeHTML(text.slice(pos, match.start));
-		result += `<span class="vocab-word" data-en="${escapeHTML(translation)}" data-word="${escapeHTML(match.word)}">${escapeHTML(match.text)}</span>`;
+		result += `<span class="vocab-word${saved.has(match.word) ? " saved" : ""}" data-en="${escapeHTML(translation)}" data-word="${escapeHTML(match.word)}">${escapeHTML(match.text)}</span>`;
 		pos = match.end;
 	}
 	return result + escapeHTML(text.slice(pos));
@@ -63,7 +64,24 @@ export function attachVocabClickHandlers(container) {
 		el.addEventListener('click', (e) => {
 			e.preventDefault();
 			const word = el.dataset.word;
-			if (word) handleVocabWordClick(word);
+			if (!word) return;
+			const added = handleVocabWordClick(word);
+			flashVocabWord(el, added);
+			setStatus(added ? `Added to vocab: ${word}` : `Already in vocab: ${word}`);
 		});
 	});
+}
+
+/**
+ * Briefly highlight a clicked phrase: green pulse when it was just added,
+ * a softer pulse when it was already in the list.
+ * @param {HTMLElement} el
+ * @param {boolean} added
+ */
+function flashVocabWord(el, added) {
+	const cls = added ? "vocab-flash-added" : "vocab-flash-exists";
+	el.classList.remove("vocab-flash-added", "vocab-flash-exists");
+	void el.offsetWidth; // restart the animation on repeated clicks
+	el.classList.add(cls);
+	el.addEventListener("animationend", () => el.classList.remove(cls), { once: true });
 }

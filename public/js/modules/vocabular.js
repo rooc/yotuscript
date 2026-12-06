@@ -81,6 +81,7 @@ function setReviewCount(index, count) {
  * Render vocabular words in the sidebar panel.
  */
 export function renderVocabularWords() {
+	markSavedVocabWords();
 	const container = document.getElementById("vocabularWords");
 	const countEl = document.getElementById("vocabularCount");
 
@@ -145,7 +146,7 @@ export function renderVocabularWords() {
 export function addVocabularWord(word, translation, pos, context) {
 	// Check if word already exists
 	const exists = vocabularWords.some((item) => item.word === word);
-	if (exists) return;
+	if (exists) return false;
 
 	const newItem = { word, translation, pos, context, reviewCount: 0, lastReviewed: null };
 	const newList = [...vocabularWords, newItem];
@@ -157,6 +158,7 @@ export function addVocabularWord(word, translation, pos, context) {
 	if (newList.length === 1 && isVocabularPanelCollapsed) {
 		toggleVocabularPanel();
 	}
+	return true;
 }
 
 /**
@@ -325,7 +327,19 @@ export function handleVocabWordClick(word) {
 	const pos = typeof vocabEntry === "object" ? vocabEntry.pos : "";
 	const context = typeof vocabEntry === "object" ? vocabEntry.context : "";
 
-	addVocabularWord(word, translation, pos, context);
+	return addVocabularWord(word, translation, pos, context);
+}
+
+/**
+ * Give every transcript phrase that is already in the vocabular list the
+ * `saved` class, so saved phrases look different from unsaved ones.
+ * Runs on every add/remove/load via renderVocabularWords.
+ */
+export function markSavedVocabWords() {
+	const saved = new Set(vocabularWords.map((item) => item.word));
+	document.querySelectorAll(".vocab-word").forEach((el) => {
+		el.classList.toggle("saved", saved.has(el.dataset.word));
+	});
 }
 
 /**
