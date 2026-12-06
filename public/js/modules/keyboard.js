@@ -17,6 +17,11 @@ import { showGrammarModal, closeGrammarModal } from './grammar.js';
 import { showVocabularModal, closeVocabularModal } from './vocabular.js';
 import { setStatus } from './utils.js';
 
+/** Max gap between two Space presses to count as a double press. */
+const DOUBLE_SPACE_MS = 350;
+/** Time of the previous Space press (performance.now()). */
+let lastSpaceTime = 0;
+
 /**
  * Setup keyboard event listeners.
  */
@@ -135,8 +140,19 @@ function handleKeyDown(e) {
 	if (isModalOpen()) return;
 
 	// Space - Pause/Play
+	// Double Space - Toggle segment repeat
 	if (e.code === "Space") {
 		e.preventDefault();
+		if (e.repeat) return;
+		const now = performance.now();
+		if (now - lastSpaceTime < DOUBLE_SPACE_MS) {
+			lastSpaceTime = 0;
+			// Undo the pause/play of the first press, so a double press only toggles the mode
+			togglePause();
+			toggleSegmentRepeat();
+			return;
+		}
+		lastSpaceTime = now;
 		togglePause();
 		return;
 	}
