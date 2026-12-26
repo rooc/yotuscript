@@ -1383,9 +1383,8 @@ button.active {
 /* Segment Repeat Mode - Pause Icon in Transcript */
 .segment-pause-icon {
 	position: absolute;
-	right: 0.5rem;
-	top: 50%;
-	transform: translateY(-50%);
+	top: 0;
+	right: 0;
 	display: inline-flex;
 	align-items: center;
 	justify-content: center;
